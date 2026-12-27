@@ -40,7 +40,7 @@ function getProtocol(req : IncomingMessage) {
   (req.socket instanceof TLSSocket ? "https" : "http");
 }
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   try {
     if (req.method !== "GET") {
       send(res, 405, "method not allowed", "text/plain");
@@ -174,6 +174,16 @@ createServer(async (req, res) => {
     const message = err instanceof Error ? err.message : "error";
     send(res, 500, message, "text/plain");
   }
-}).listen(PORT, () => {
+});
+
+server.listen(PORT, () => {
   process.stdout.write(`listening on http://localhost:${PORT}\n`);
 });
+
+// Exit promptly on `docker stop` instead of waiting for SIGKILL.
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => {
+    server.close(() => process.exit(0));
+    server.closeAllConnections();
+  });
+}
