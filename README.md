@@ -374,6 +374,8 @@ type ResolvedStream = {
 | `PORT` | `3000` | HTTP listen port |
 | `DLHD_BASE` | `https://dlive.sx` | Origin for watch and player page URLs |
 
+All responses send `Access-Control-Allow-Origin: *`, and `OPTIONS` preflight and `HEAD` requests are answered, so external web players and IPTV apps can use the endpoints cross-origin.
+
 > [!NOTE]
 > The upstream origin rotates (dlive.sx, thedaddy.pk, …). The shipped `docker-compose.yaml` pins `DLHD_BASE=https://thedaddy.pk/`; override it when the player pages move again.
 

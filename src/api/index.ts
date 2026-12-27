@@ -18,6 +18,14 @@ const webRoot = [
   join(process.cwd(), "src/web"),
 ].find((path) => existsSync(join(path, "style.css")))!;
 
+const CORS = { "Access-Control-Allow-Origin": "*" };
+const PREFLIGHT = {
+  ...CORS,
+  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  "Access-Control-Allow-Headers": "*, Range",
+  "Access-Control-Max-Age": "86400",
+};
+
 const staticFiles: Record<string, [string, string]> = {
   "/style.css": ["style.css", "text/css; charset=utf-8"],
   "/app.js": ["app.js", "application/javascript; charset=utf-8"],
@@ -31,7 +39,12 @@ function send(
   extra?: Record<string, string>,
 ) {
   const buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
-  res.writeHead(status, { "Content-Type": contentType, "Content-Length": buf.byteLength, ...extra });
+  res.writeHead(status, {
+    "Content-Type": contentType,
+    "Content-Length": buf.byteLength,
+    ...CORS,
+    ...extra,
+  });
   res.end(buf);
 }
 
@@ -42,8 +55,14 @@ function getProtocol(req : IncomingMessage) {
 
 const server = createServer(async (req, res) => {
   try {
-    if (req.method !== "GET") {
-      send(res, 405, "method not allowed", "text/plain");
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, PREFLIGHT);
+      res.end();
+      return;
+    }
+    // HEAD shares the GET path; node's http server drops the body for HEAD responses.
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      send(res, 405, "method not allowed", "text/plain", { Allow: "GET, HEAD, OPTIONS" });
       return;
     }
     const url = new URL(req.url ?? "/", `${getProtocol(req)}://${req.headers.host ?? "localhost"}`);
