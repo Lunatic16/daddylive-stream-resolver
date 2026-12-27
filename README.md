@@ -79,7 +79,7 @@ What the image does:
 
 - **Build stage** — `npm ci` + `npm run build` on `node:22-alpine`, with the npm cache mounted.
 - **Runtime stage** — only `dist/` and `package.json` (zero runtime deps means no `node_modules` ship); runs as the non-root `node` user with a `HEALTHCHECK` polling `/`.
-- **Configuration** — `PORT` (default `3000`) and `DLHD_BASE` pass through as environment variables; see [Configuration](#%EF%B8%8F-configuration).
+- **Configuration** — `PORT` (default `3000`), `PUBLIC_URL` and `DLHD_BASE` pass through as environment variables; see [Configuration](#%EF%B8%8F-configuration).
 - **`restart: unless-stopped`** — the container comes back after reboots and crashes.
 
 The container bypasses the `lsof`/`kill` port-clearing in `npm start` (a host dev convenience) and runs `node dist/api/index.js` directly. Logs: `docker logs -f daddylive`.
@@ -373,6 +373,17 @@ type ResolvedStream = {
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP listen port |
 | `DLHD_BASE` | `https://dlive.sx` | Origin for watch and player page URLs |
+| `PUBLIC_URL` | — | Public base URL (e.g. `https://dlhd.example.com`) used in generated live, proxy and playlist links |
+
+### Behind a reverse proxy
+
+Nothing is bound to a fixed hostname, so the same container can be reached by several names at once (LAN, reverse proxy, tunnel):
+
+- **Rewritten HLS playlists** use root-relative links (`/api/proxy?...`), which players resolve against whatever URL they loaded the playlist from.
+- **The web UI** shows export links (live URL, VLC, MPV, M3U8) using the origin the page was opened at.
+- **The IPTV playlist** (`/channels.m3u8`) and the `/api/resolve` JSON need absolute links. They are built from `X-Forwarded-Proto` / `X-Forwarded-Host` (falling back to `Host`), or from `PUBLIC_URL` if you set it to pin a single URL.
+
+For those absolute links to be right, the hostname the client used has to reach the app. If your proxy or tunnel rewrites `Host`, have it send the original name as `X-Forwarded-Host`, or set `PUBLIC_URL`.
 
 All responses send `Access-Control-Allow-Origin: *`, and `OPTIONS` preflight and `HEAD` requests are answered, so external web players and IPTV apps can use the endpoints cross-origin.
 
@@ -393,7 +404,7 @@ src/
   proxy/        playlist rewrite, live session, links, dembed playlist-token minting, WebP→TS unwrap
   servers/      six player profiles (referer / tools behavior)
   web/          HTML shell, CSS, browser app (hls.js)
-  config.ts     DLHD_BASE
+  config.ts     DLHD_BASE, PUBLIC_URL
   http.ts       shared User-Agent and HTML fetch
   index.ts      public library exports
 ```

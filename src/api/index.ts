@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { PUBLIC_URL } from "../config.js";
 import { DEFAULT_SERVER, PLAYER_IDS, type ServerKind } from "../servers/kinds.js";
 import { proxyStream } from "../proxy/stream.js";
 import { renderPage } from "../web/page.js";
@@ -48,9 +49,24 @@ function send(
   res.end(buf);
 }
 
-function getProtocol(req : IncomingMessage) {
-  return req.headers["x-forwarded-proto"]?.toString().split(",")[0].trim() ??
-  (req.socket instanceof TLSSocket ? "https" : "http");
+// Rewritten HLS playlists use root-relative links ("/api/proxy?..."). Players resolve them
+// against the URL they fetched the playlist from, so playback works through any hostname
+// (LAN, tunnel, proxy) without knowing it — unlike absolute links built from Host.
+const PLAYLIST_BASE = "";
+
+function firstHeader(value: string | string[] | undefined): string | undefined {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return raw?.split(",")[0]?.trim() || undefined;
+}
+
+// Origin clients use to reach us. Behind a TLS-terminating proxy the socket is plain
+// HTTP, so absolute links (playlists, live URLs) must follow X-Forwarded-* or PUBLIC_URL.
+function publicOrigin(req: IncomingMessage): string {
+  if (PUBLIC_URL) return PUBLIC_URL;
+  const proto = firstHeader(req.headers["x-forwarded-proto"])
+    ?? (req.socket instanceof TLSSocket ? "https" : "http");
+  const host = firstHeader(req.headers["x-forwarded-host"]) ?? req.headers.host ?? "localhost";
+  return `${proto}://${host}`;
 }
 
 const server = createServer(async (req, res) => {
@@ -65,9 +81,10 @@ const server = createServer(async (req, res) => {
       send(res, 405, "method not allowed", "text/plain", { Allow: "GET, HEAD, OPTIONS" });
       return;
     }
-    const url = new URL(req.url ?? "/", `${getProtocol(req)}://${req.headers.host ?? "localhost"}`);
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const origin = publicOrigin(req);
     if (url.pathname === "/api/proxy") {
-      const result = await proxyStream(url.searchParams, url.origin);
+      const result = await proxyStream(url.searchParams, PLAYLIST_BASE);
       send(res, result.status, result.body, result.type, result.headers);
       return;
     }
@@ -89,7 +106,7 @@ const server = createServer(async (req, res) => {
         res,
         channelId,
         serverParam as ServerKind,
-        url.origin,
+        PLAYLIST_BASE,
         url.searchParams.get("u"),
         Number.isFinite(variant as number) ? (variant as number) : null,
       );
@@ -105,7 +122,7 @@ const server = createServer(async (req, res) => {
       const server = serverParam && PLAYER_IDS.includes(serverParam as ServerKind)
         ? (serverParam as ServerKind)
         : DEFAULT_SERVER;
-      await handleResolveOne(res, channelId, server, url.origin);
+      await handleResolveOne(res, channelId, server, origin);
       return;
     }
     if (url.pathname === "/api/events") {
@@ -144,7 +161,7 @@ const server = createServer(async (req, res) => {
         ? (serverParam as ServerKind)
         : DEFAULT_SERVER;
       const channels = await fetchChannelList();
-      const m3u8 = generateM3u8Playlist(channels, url.origin, server);
+      const m3u8 = generateM3u8Playlist(channels, origin, server);
       send(
         res,
         200,
@@ -173,7 +190,7 @@ const server = createServer(async (req, res) => {
         res,
         channelId,
         serverParam as ServerKind,
-        url.origin,
+        PLAYLIST_BASE,
         url.searchParams.get("u"),
         Number.isFinite(variant as number) ? (variant as number) : null,
       );
